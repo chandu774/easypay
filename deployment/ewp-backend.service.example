@@ -1,0 +1,23 @@
+[Unit]
+Description=E-Way to Print backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ewp
+Group=ewp
+WorkingDirectory=/opt/ewp/backend
+EnvironmentFile=/etc/ewp/backend.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node server.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/mnt/ewp-private-documents
+
+[Install]
+WantedBy=multi-user.target

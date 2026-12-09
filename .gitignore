@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.local
+backend/uploads/*
+!backend/uploads/.gitkeep
+*.log
+**/__pycache__/
+*.py[cod]
+**/.venv/
+print-agent/temp/
+print-agent/ewp-*/
