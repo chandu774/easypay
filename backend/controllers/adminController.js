@@ -15,7 +15,7 @@ const { getSettings: getOrCreateSettings } = require('../services/settingsServic
 const terminal = ['COMPLETED', 'Completed']
 const queueStates = ['PAYMENT_VERIFIED', 'QUEUED', 'CLAIMED', 'DOWNLOADING', 'PROCESSING', 'SUBMITTING_TO_PRINTER', 'SUBMITTED_TO_PRINTER', 'PRINTING', 'Waiting in Queue']
 const pendingStates = [...queueStates, 'NEEDS_ADMIN_REVIEW', 'Payment Pending']
-const jobProjection = 'jobId originalFilename user numberOfPages selectedPages copies orientation duplex pricePerPage totalPrice paymentStatus printStatus queuePosition createdAt updatedAt claimedBy submittedAt completedAt errorDetails cancellationReason statusAudit fileDeletedAt'
+const jobProjection = 'jobId originalFilename user numberOfPages selectedPages copies orientation duplex pricePerPage totalPrice paymentStatus paymentProvider razorpayOrderId razorpayPaymentId paymentAmount paymentCurrency paymentVerifiedAt printStatus queuePosition createdAt updatedAt claimedBy submittedAt completedAt errorDetails cancellationReason statusAudit fileDeletedAt'
 
 function assertDatabase() {
   if (mongoose.connection.readyState !== 1) throw new AppError('Database is unavailable', 503, 'DATABASE_UNAVAILABLE')
@@ -71,6 +71,7 @@ async function dashboard(req, res, next) {
       agents,
       queuePaused,
       reviewCount,
+      demoStats,
     ] = await Promise.all([
       PrintJob.aggregate([
         { $group: {
@@ -108,6 +109,10 @@ async function dashboard(req, res, next) {
       Agent.find().select('agentId name status printerName printerStatus lastHeartbeatAt'),
       Settings.findOne().select('queuePaused'),
       PrintJob.countDocuments({ printStatus: 'NEEDS_ADMIN_REVIEW' }),
+      Payment.aggregate([
+        { $match: { status: 'simulated', verificationStatus: 'simulated' } },
+        { $group: { _id: null, amountPaise: { $sum: '$amount' }, count: { $sum: 1 } } },
+      ]),
     ])
 
     const agentFreshMs = 2 * 60 * 1000
@@ -134,6 +139,8 @@ async function dashboard(req, res, next) {
         todayRevenue: (todayRevenue[0]?.amountPaise || 0) / 100,
         weeklyRevenue: (weekRevenue[0]?.amountPaise || 0) / 100,
         monthlyRevenue: (monthRevenue[0]?.amountPaise || 0) / 100,
+        demoRevenue: (demoStats[0]?.amountPaise || 0) / 100,
+        demoPayments: demoStats[0]?.count || 0,
         dailyJobs: periodJobCounts,
         weeklyJobs: weekJobs,
         monthlyJobs: monthJobs,
@@ -222,12 +229,17 @@ async function listPayments(req, res, next) {
       success: true,
       data: payments.map((payment) => ({
         merchantOrderId: payment.merchantOrderId,
-        transactionId: payment.transactionId || null,
+        provider: payment.provider || 'RAZORPAY',
+        razorpayOrderId: payment.razorpayOrderId || null,
+        razorpayPaymentId: payment.razorpayPaymentId || null,
+        transactionId: payment.transactionId || payment.razorpayPaymentId || null,
         job: payment.jobId,
         amount: payment.amount / 100,
         currency: payment.currency,
         status: payment.status,
         verificationStatus: payment.verificationStatus,
+        failureReason: payment.failureReason || null,
+        verifiedAt: payment.verifiedAt || null,
         createdAt: payment.createdAt,
         updatedAt: payment.updatedAt,
       })),
@@ -248,12 +260,17 @@ async function paymentDetails(req, res, next) {
       success: true,
       data: {
         merchantOrderId: payment.merchantOrderId,
-        transactionId: payment.transactionId || null,
+        provider: payment.provider || 'RAZORPAY',
+        razorpayOrderId: payment.razorpayOrderId || null,
+        razorpayPaymentId: payment.razorpayPaymentId || null,
+        transactionId: payment.transactionId || payment.razorpayPaymentId || null,
         job: payment.jobId,
         amount: payment.amount / 100,
         currency: payment.currency,
         status: payment.status,
         verificationStatus: payment.verificationStatus,
+        failureReason: payment.failureReason || null,
+        verifiedAt: payment.verifiedAt || null,
         verification: payment.verification,
         webhook: payment.webhook,
         createdAt: payment.createdAt,
@@ -479,8 +496,9 @@ async function getNotifications(req, res, next) {
 async function configurePrinter(req, res, next) {
   try {
     assertDatabase()
-    const printerName = typeof req.body?.printerName === 'string' ? req.body.printerName.trim() : ''
-    if (!printerName || printerName.length > 255) throw new AppError('A valid printer name is required', 400, 'INVALID_PRINTER')
+    const rawName = typeof req.body?.printerName === 'string' ? req.body.printerName.trim() : ''
+    if (!rawName || rawName.length > 255) throw new AppError('A valid printer name is required', 400, 'INVALID_PRINTER')
+    const printerName = rawName === 'AUTO' ? '' : rawName
     const agent = await Agent.findOne().sort({ lastHeartbeatAt: -1 })
     if (!agent) throw new AppError('No Print Agent is registered; cannot apply printer configuration', 409, 'AGENT_NOT_REGISTERED')
     const before = agent.requestedPrinterName
@@ -492,9 +510,9 @@ async function configurePrinter(req, res, next) {
       action: 'printer.configured',
       targetType: 'Agent',
       targetId: agent.agentId,
-      details: { before, after: printerName },
+      details: { before, after: printerName || 'AUTO' },
     })
-    res.json({ success: true, data: { printerName, agentId: agent.agentId } })
+    res.json({ success: true, data: { printerName: printerName || 'AUTO', agentId: agent.agentId } })
   } catch (error) {
     next(error)
   }

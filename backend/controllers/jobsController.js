@@ -33,6 +33,12 @@ function toJobResponse(job) {
     pricePerPage: job.pricePerPage,
     totalPrice: job.totalPrice,
     paymentStatus: job.paymentStatus,
+    paymentProvider: job.paymentProvider || 'RAZORPAY',
+    razorpayOrderId: job.razorpayOrderId || null,
+    razorpayPaymentId: job.razorpayPaymentId || null,
+    paymentAmount: job.paymentAmount ?? Math.round(Number(job.totalPrice || 0) * 100),
+    paymentCurrency: job.paymentCurrency || 'INR',
+    paymentVerifiedAt: job.paymentVerifiedAt || null,
     printStatus: job.printStatus,
     studentStatusMessage: ['FAILED', 'Failed'].includes(job.printStatus)
       ? 'The library could not complete this job. Contact the librarian and provide your job ID.'
@@ -70,6 +76,8 @@ async function getPublicSettings(req, res, next) {
         duplexAvailable,
         defaultOrientation: settings.defaultOrientation,
         printerStatus: agentFresh ? agent.printerStatus : 'unknown',
+        razorpayConfigured: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
+        razorpayTestMode: String(process.env.RAZORPAY_KEY_ID || '').trim().startsWith('rzp_test_'),
       },
     })
   } catch (error) {
@@ -168,7 +176,10 @@ async function uploadJob(req, res, next) {
       duplex: false,
       pricePerPage: settings.pricePerPage,
       totalPrice: numberOfPages * settings.pricePerPage,
-      paymentStatus: 'unpaid',
+      paymentStatus: 'PENDING',
+      paymentProvider: 'RAZORPAY',
+      paymentAmount: Math.round(numberOfPages * settings.pricePerPage * 100),
+      paymentCurrency: 'INR',
       printStatus: 'Awaiting Payment',
     })
     jobCreated = true
@@ -198,12 +209,12 @@ async function getJob(req, res, next) {
     let queuePosition = null
     let estimatedCompletionMinutes = null
     let queuePaused = false
-    if (job.paymentStatus === 'verified' && job.printStatus === 'QUEUED') {
+    if (['PAID', 'verified'].includes(job.paymentStatus) && job.printStatus === 'QUEUED') {
       const activePrintStates = ['CLAIMED', 'DOWNLOADING', 'PROCESSING', 'SUBMITTING_TO_PRINTER', 'SUBMITTED_TO_PRINTER', 'PRINTING']
       const sampleCutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
       const [ahead, activeJobCount, completedJobs, settings] = await Promise.all([
         PrintJob.countDocuments({
-          paymentStatus: 'verified',
+          paymentStatus: { $in: ['PAID', 'verified'] },
           printStatus: 'QUEUED',
           $or: [
             { createdAt: { $lt: job.createdAt } },
@@ -211,11 +222,11 @@ async function getJob(req, res, next) {
           ],
         }),
         PrintJob.countDocuments({
-          paymentStatus: 'verified',
+          paymentStatus: { $in: ['PAID', 'verified'] },
           printStatus: { $in: activePrintStates },
         }),
         PrintJob.find({
-          paymentStatus: 'verified',
+          paymentStatus: { $in: ['PAID', 'verified'] },
           printStatus: { $in: ['COMPLETED', 'Completed'] },
           submittedAt: { $ne: null },
           completedAt: { $gte: sampleCutoff, $lte: new Date() },
@@ -293,8 +304,8 @@ async function updateSettings(req, res, next) {
     const job = req.printJob
     const { selectedPages, pageSelection, copies, orientation, duplex } = req.body
 
-    if (job.paymentStatus !== 'unpaid') {
-      throw new AppError('Print settings cannot be changed after payment has started', 409, 'SETTINGS_LOCKED')
+    if (['PAID', 'verified'].includes(job.paymentStatus)) {
+      throw new AppError('Print settings cannot be changed after payment has been verified', 409, 'SETTINGS_LOCKED')
     }
     if (copies === undefined && !selectedPages && !pageSelection && orientation === undefined && duplex === undefined) {
       throw new AppError('At least one print setting is required', 400, 'NO_SETTINGS')
@@ -348,6 +359,7 @@ async function updateSettings(req, res, next) {
       : job.selectedPages.length * job.copies
     job.pricePerPage = settings.pricePerPage
     job.totalPrice = totalPrintedPages * settings.pricePerPage
+    job.paymentAmount = Math.round(job.totalPrice * 100)
     await job.save()
 
     res.json({ success: true, data: toJobResponse(job) })

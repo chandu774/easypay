@@ -1,5 +1,7 @@
 require('dotenv').config()
 
+const fs = require('fs')
+const path = require('path')
 const express = require('express')
 const cors = require('cors')
 const helmet = require('helmet')
@@ -20,7 +22,26 @@ const app = express()
 const port = Number(process.env.PORT || 5000)
 app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false)
 
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }))
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", 'https://checkout.razorpay.com'],
+      frameSrc: ["'self'", 'https://api.razorpay.com', 'https://checkout.razorpay.com'],
+      connectSrc: [
+        "'self'",
+        'https://api.razorpay.com',
+        'https://checkout.razorpay.com',
+        'https://lumberjack.razorpay.com',
+        'https://lumberjack-cx.razorpay.com',
+      ],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https://*.razorpay.com'],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      workerSrc: ["'self'", 'blob:'],
+    },
+  },
+}))
 app.use(cors({
   origin: process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(',').map((item) => item.trim()) : 'http://localhost:5173',
   methods: ['GET', 'POST', 'PUT', 'OPTIONS'],
@@ -64,6 +85,16 @@ app.use('/api/payments', paymentsRoutes)
 app.use('/api/agent', agentRoutes)
 app.use('/api/admin-auth', adminAuthRoutes)
 app.use('/api/admin', adminRoutes)
+
+const frontendDistDir = path.resolve(__dirname, '..', 'frontend', 'dist')
+if (fs.existsSync(path.join(frontendDistDir, 'index.html'))) {
+  app.use(express.static(frontendDistDir))
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api') || !['GET', 'HEAD'].includes(req.method)) return next()
+    res.sendFile(path.join(frontendDistDir, 'index.html'))
+  })
+}
+
 app.use(notFound)
 app.use(errorHandler)
 

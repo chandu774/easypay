@@ -16,7 +16,7 @@ async function cleanupExpiredDocuments() {
     $or: [
       { printStatus: { $in: ['COMPLETED', 'Completed'] }, completedAt: { $lte: cutoff } },
       {
-        paymentStatus: { $in: ['unpaid', 'failed', 'cancelled', 'expired'] },
+        paymentStatus: { $in: ['unpaid', 'PENDING', 'FAILED', 'failed', 'cancelled', 'expired'] },
         printStatus: { $in: ['Awaiting Payment', 'FAILED', 'Failed', 'CANCELLED', 'Cancelled'] },
         createdAt: { $lte: cutoff },
       },

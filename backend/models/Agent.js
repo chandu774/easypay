@@ -7,6 +7,7 @@ const agentSchema = new mongoose.Schema({
   status: { type: String, enum: ['online', 'offline', 'unknown'], default: 'unknown' },
   printerName: { type: String, trim: true, maxlength: 255 },
   requestedPrinterName: { type: String, trim: true, maxlength: 255 },
+  availablePrinters: { type: [mongoose.Schema.Types.Mixed], default: [] },
   currentJobId: { type: String, default: null },
   capabilities: {
     duplex: { type: Boolean, default: false },

@@ -20,9 +20,19 @@ const printJobSchema = new mongoose.Schema({
   totalPrice: { type: Number, required: true, min: 0 },
   paymentStatus: {
     type: String,
-    enum: ['unpaid', 'pending', 'verified', 'failed', 'cancelled', 'expired'],
-    default: 'unpaid',
+    enum: ['unpaid', 'PENDING', 'PAID', 'FAILED', 'pending', 'verified', 'failed', 'cancelled', 'expired'],
+    default: 'PENDING',
   },
+  paymentProvider: {
+    type: String,
+    enum: ['RAZORPAY', 'PHONEPE', 'DEMO'],
+    default: 'RAZORPAY',
+  },
+  razorpayOrderId: { type: String, index: true, default: null },
+  razorpayPaymentId: { type: String, default: null },
+  paymentAmount: { type: Number, min: 0, default: null },
+  paymentCurrency: { type: String, default: 'INR' },
+  paymentVerifiedAt: { type: Date, default: null },
   printStatus: {
     type: String,
     enum: [

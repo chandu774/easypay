@@ -34,7 +34,7 @@ export default function AdminLogin() {
       <form onSubmit={submit} className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-7 shadow-xl shadow-blue-100/50">
         <Link to="/" className="flex items-center gap-3">
           <span className="grid h-11 w-11 place-items-center rounded-xl bg-blue-600 text-white"><Printer size={21} /></span>
-          <span><strong className="block text-base">E-Way to Print</strong><small className="text-slate-500">Administrator sign in</small></span>
+          <span><strong className="block text-base">PrintEase</strong><small className="text-slate-500">Administrator sign in</small></span>
         </Link>
         <div className="mt-8 flex items-center gap-2 text-sm font-bold text-blue-700"><ShieldCheck size={17} /> Protected administrator access</div>
         <label className="mt-6 block text-sm font-semibold">Username

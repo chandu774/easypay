@@ -43,10 +43,25 @@ function appendAudit(job, to, actor, agentId, reason) {
   })
 }
 
+function sanitizeAvailablePrinters(list) {
+  if (!Array.isArray(list)) return undefined
+  return list
+    .slice(0, 30)
+    .filter((item) => item && typeof item.name === 'string' && item.name.trim())
+    .map((item) => ({
+      name: item.name.trim().slice(0, 255),
+      driverName: typeof item.driverName === 'string' ? item.driverName.slice(0, 255) : '',
+      portName: typeof item.portName === 'string' ? item.portName.slice(0, 255) : '',
+      status: typeof item.status === 'string' ? item.status.slice(0, 30) : 'unknown',
+      isDefault: Boolean(item.isDefault),
+      isVirtual: Boolean(item.isVirtual),
+    }))
+}
+
 async function register(req, res, next) {
   try {
     ensureDatabase()
-    const { agentId, name, printerName } = req.body || {}
+    const { agentId, name, printerName, availablePrinters } = req.body || {}
     const token = req.header('X-Agent-Token')
     const configuredToken = process.env.AGENT_TOKEN
     const suppliedHash = token ? crypto.createHash('sha256').update(token).digest() : null
@@ -64,18 +79,22 @@ async function register(req, res, next) {
 
     const initialPrinterName = typeof printerName === 'string' ? printerName.slice(0, 255) : ''
     const normalizedName = name.trim()
+    const sanitizedPrinters = sanitizeAvailablePrinters(availablePrinters)
+    const setFields = {
+      name: normalizedName,
+      tokenHash: suppliedHash.toString('hex'),
+      status: 'online',
+      lastHeartbeatAt: new Date(),
+    }
+    if (initialPrinterName) setFields.printerName = initialPrinterName
+    if (sanitizedPrinters) setFields.availablePrinters = sanitizedPrinters
+
     const agent = await Agent.findOneAndUpdate(
       { agentId },
       {
-        $set: {
-        name: normalizedName,
-        tokenHash: suppliedHash.toString('hex'),
-        status: 'online',
-        lastHeartbeatAt: new Date(),
-        },
+        $set: setFields,
         $setOnInsert: {
-          printerName: initialPrinterName,
-          requestedPrinterName: initialPrinterName,
+          requestedPrinterName: '',
         },
       },
       {
@@ -90,7 +109,7 @@ async function register(req, res, next) {
       data: {
         agentId: agent.agentId,
         name: agent.name,
-        printerName: agent.requestedPrinterName || agent.printerName || null,
+        printerName: agent.requestedPrinterName || null,
         leaseSeconds: Number(process.env.AGENT_LEASE_SECONDS || 600),
       },
     })
@@ -109,6 +128,10 @@ async function heartbeat(req, res, next) {
     req.agent.printerName = typeof req.body?.printerName === 'string'
       ? req.body.printerName.slice(0, 255)
       : req.agent.printerName
+    const sanitizedPrinters = sanitizeAvailablePrinters(req.body?.availablePrinters)
+    if (sanitizedPrinters) {
+      req.agent.availablePrinters = sanitizedPrinters
+    }
     if (req.body?.capabilities && Object.prototype.hasOwnProperty.call(req.body.capabilities, 'duplex')) {
       req.agent.capabilities.duplex = req.body.capabilities.duplex === true
     }
@@ -128,7 +151,7 @@ async function heartbeat(req, res, next) {
       data: {
         receivedAt: new Date(),
         status: 'online',
-        printerName: req.agent.requestedPrinterName || req.agent.printerName || '',
+        printerName: req.agent.requestedPrinterName || '',
         printerTestRequested: req.agent.printerTestRequested,
       },
     })
@@ -214,7 +237,7 @@ async function nextJob(req, res, next) {
     }
 
     const job = await PrintJob.findOne({
-      paymentStatus: 'verified',
+      paymentStatus: { $in: ['PAID', 'verified'] },
       printStatus: { $in: ['QUEUED', 'PAYMENT_VERIFIED', 'Payment Verified', 'Waiting in Queue'] },
     }).sort({ createdAt: 1, _id: 1 }).select('+storedFilePath')
 
@@ -249,7 +272,7 @@ async function claimJob(req, res, next) {
     const job = await PrintJob.findOneAndUpdate(
       {
         jobId: req.params.jobId,
-        paymentStatus: 'verified',
+        paymentStatus: { $in: ['PAID', 'verified'] },
         printStatus: { $in: ['QUEUED', 'PAYMENT_VERIFIED', 'Payment Verified', 'Waiting in Queue'] },
         $or: [{ claimedBy: null }, { leaseExpiresAt: { $lte: now } }],
       },
@@ -332,7 +355,7 @@ async function downloadJob(req, res, next) {
     ensureDatabase()
     const job = await PrintJob.findOne({
       jobId: req.params.jobId,
-      paymentStatus: 'verified',
+      paymentStatus: { $in: ['PAID', 'verified'] },
       claimedBy: req.agent.agentId,
       leaseExpiresAt: { $gt: new Date() },
     }).select('+storedFilePath')
@@ -380,7 +403,7 @@ async function renewJobLease(req, res, next) {
           {
             jobId: req.params.jobId,
             claimedBy: req.agent.agentId,
-            paymentStatus: 'verified',
+            paymentStatus: { $in: ['PAID', 'verified'] },
             printStatus: { $in: activeJobStates },
             leaseExpiresAt: { $gt: now },
           },
@@ -419,7 +442,7 @@ async function updateStatus(req, res, next) {
           jobId: req.params.jobId,
           claimedBy: req.agent.agentId,
           leaseExpiresAt: { $gt: now },
-          paymentStatus: 'verified',
+          paymentStatus: { $in: ['PAID', 'verified'] },
         }).session(session)
         if (!job) throw new AppError('Job not available to this agent or lease expired', 409, 'JOB_LEASE_INVALID')
         if (!transitions[to].includes(job.printStatus)) {
@@ -481,7 +504,7 @@ async function reportError(req, res, next) {
           jobId: req.params.jobId,
           claimedBy: req.agent.agentId,
           leaseExpiresAt: { $gt: now },
-          paymentStatus: 'verified',
+          paymentStatus: { $in: ['PAID', 'verified'] },
         }).session(session)
         if (!job) throw new AppError('Job not available to this agent or lease expired', 409, 'JOB_LEASE_INVALID')
 

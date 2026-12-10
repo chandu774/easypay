@@ -40,7 +40,7 @@ export default function AdminLayout() {
     let active = true
     async function verify() {
       if (!token) {
-        setVerified(true)
+        if (active) setVerified(true)
         return
       }
       try {
@@ -64,7 +64,7 @@ export default function AdminLayout() {
     }
     verify()
     return () => { active = false }
-  }, [token, location.pathname])
+  }, [token])
 
   if (!verified) return <div className="grid min-h-screen place-items-center text-sm font-semibold text-slate-500">Verifying administrator session…</div>
   if (!token || !admin) return <Navigate to="/admin/login" replace state={{ from: location.pathname, message: error }} />
@@ -78,11 +78,11 @@ export default function AdminLayout() {
   return (
     <div className="min-h-screen bg-[#f6f9ff] text-slate-900">
       {mobileOpen && <button aria-label="Close navigation" onClick={() => setMobileOpen(false)} className="fixed inset-0 z-30 bg-slate-950/30 lg:hidden" />}
-      <aside className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform lg:translate-x-0 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <aside className={`no-print fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform lg:translate-x-0 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="flex h-16 items-center justify-between border-b border-slate-100 px-5">
           <Link to="/" className="flex items-center gap-2.5">
             <span className="grid h-9 w-9 place-items-center rounded-lg bg-blue-600 text-white"><Printer size={18} /></span>
-            <span><b className="block text-sm">E-Way to Print</b><small className="text-[11px] text-slate-500">Admin console</small></span>
+            <span><b className="block text-sm">PrintEase</b><small className="text-[11px] text-slate-500">Admin console</small></span>
           </Link>
           <button className="lg:hidden" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X size={18} /></button>
         </div>
@@ -104,7 +104,7 @@ export default function AdminLayout() {
         </div>
       </aside>
       <div className="lg:pl-64">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur md:px-7">
+        <header className="no-print sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur md:px-7">
           <button onClick={() => setMobileOpen(true)} className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 lg:hidden" aria-label="Open menu"><Menu size={18} /></button>
           <p className="hidden text-sm font-bold text-slate-700 sm:block">Library operations</p>
           <Link to="/admin/notifications" className="relative grid h-9 w-9 place-items-center rounded-lg border border-slate-200 text-slate-600"><Bell size={17} />{unread > 0 && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-red-500" />}</Link>

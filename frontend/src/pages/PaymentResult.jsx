@@ -6,9 +6,8 @@ import { getApiError, getPaymentStatus } from '../services/api'
 export default function PaymentResult() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const merchantOrderId = searchParams.get('merchantOrderId')
+  const orderId = searchParams.get('orderId') || searchParams.get('merchantOrderId')
   const jobId = searchParams.get('jobId') || sessionStorage.getItem('ewp-current-job')
-  const isDemo = searchParams.get('demo') === 'success'
   const [status, setStatus] = useState('checking')
   const [details, setDetails] = useState(null)
   const [error, setError] = useState('')
@@ -17,12 +16,12 @@ export default function PaymentResult() {
     let cancelled = false
 
     async function verify() {
-      if (!merchantOrderId) {
+      if (!orderId) {
         setStatus('failed')
-        setError('No merchant order ID was returned.')
+        setError('No order ID was returned.')
         return
       }
-      const accessToken = sessionStorage.getItem(`ewp-payment-token:${merchantOrderId}`)
+      const accessToken = sessionStorage.getItem(`ewp-payment-token:${orderId}`)
       if (!accessToken) {
         setStatus('failed')
         setError('This browser session cannot authorize payment verification.')
@@ -30,10 +29,15 @@ export default function PaymentResult() {
       }
 
       try {
-        const result = await getPaymentStatus(merchantOrderId, accessToken)
+        const result = await getPaymentStatus(orderId, accessToken)
         if (cancelled) return
         setDetails(result)
-        setStatus(result.status)
+        const normalized = ['PAID', 'verified'].includes(result.paymentStatus)
+          ? 'verified'
+          : result.paymentStatus === 'FAILED'
+            ? 'failed'
+            : 'pending'
+        setStatus(normalized)
         setError('')
       } catch (verificationError) {
         if (cancelled) return
@@ -44,36 +48,32 @@ export default function PaymentResult() {
 
     verify()
     return () => { cancelled = true }
-  }, [merchantOrderId])
+  }, [orderId])
 
   useEffect(() => {
-    if (status !== 'verified' || !jobId || !merchantOrderId) return
-    const query = new URLSearchParams({ jobId, merchantOrderId })
+    if (status !== 'verified' || !jobId || !orderId) return
+    const query = new URLSearchParams({ jobId, merchantOrderId: orderId })
     navigate(`/queue?${query.toString()}`, { replace: true })
-  }, [status, jobId, merchantOrderId, navigate])
+  }, [status, jobId, orderId, navigate])
 
   const content = {
     checking: {
       icon: LoaderCircle,
       iconClass: 'animate-spin text-blue-600',
-      title: isDemo ? 'Completing demo payment' : 'Verifying payment',
-      text: isDemo
-        ? 'Simulating successful payment and authorizing the print queue...'
-        : 'Checking the authoritative payment status with PhonePe...',
+      title: 'Checking payment status',
+      text: 'Fetching payment status from the server…',
     },
     verified: {
       icon: CheckCircle2,
       iconClass: 'text-emerald-600',
-      title: 'Payment successful',
-      text: isDemo
-        ? 'Demo payment simulated successfully. Your print job is now authorized and has entered the print queue.'
-        : 'Your payment was verified. Your print job is authorized for the print queue.',
+      title: 'Payment verified',
+      text: 'Your booking is marked PAID and queued for printing.',
     },
     pending: {
       icon: Clock3,
       iconClass: 'text-amber-600',
       title: 'Payment pending',
-      text: 'PhonePe has not confirmed this payment yet. It is safe to check again later.',
+      text: 'Razorpay has not confirmed capture yet. You can return to checkout to retry.',
     },
     failed: {
       icon: CircleX,
@@ -81,18 +81,7 @@ export default function PaymentResult() {
       title: 'Payment failed',
       text: error || 'The payment was not completed. You may safely retry.',
     },
-    cancelled: {
-      icon: CircleX,
-      iconClass: 'text-slate-600',
-      title: 'Payment cancelled',
-      text: 'The checkout was cancelled. No print job has been authorized.',
-    },
-  }[status] || {
-    icon: CircleX,
-    iconClass: 'text-slate-600',
-    title: 'Payment status unavailable',
-    text: 'Please check the payment again.',
-  }
+  }[status]
   const Icon = content.icon
 
   return (
@@ -105,34 +94,16 @@ export default function PaymentResult() {
         <p className="mt-2 text-sm leading-6 text-slate-500">{content.text}</p>
 
         {details && (
-          <div className="mt-5 rounded-xl bg-slate-50 p-4 text-left">
-            {isDemo && (
-              <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">
-                DEMO MODE — no real payment was charged
-              </p>
-            )}
-            <div className="flex justify-between text-sm"><span className="text-slate-500">Amount</span><span className="font-bold">₹{details.amount}</span></div>
-            <div className="mt-2 flex justify-between gap-3 text-sm"><span className="text-slate-500">Order</span><span className="max-w-[220px] truncate font-bold">{details.merchantOrderId}</span></div>
-          </div>
-        )}
-
-        {status === 'verified' && jobId && (
-          <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/60 p-4 text-left">
-            <p className="font-bold text-slate-800">Opening your live queue…</p>
-            <p className="mt-2 text-sm text-blue-800">Your queue position and estimated completion time will update automatically.</p>
-            <p className="mt-2 text-xs text-slate-500">Support reference: {jobId}</p>
+          <div className="mt-5 rounded-xl bg-slate-50 p-4 text-left text-sm">
+            <div className="flex justify-between"><span className="text-slate-500">Amount</span><span className="font-bold">₹{details.amount}</span></div>
+            <div className="mt-2 flex justify-between gap-3"><span className="text-slate-500">Order</span><span className="max-w-[220px] truncate font-mono font-bold">{details.orderId}</span></div>
           </div>
         )}
 
         <div className="mt-6 flex flex-col gap-3">
-          {status === 'pending' && (
-            <button type="button" onClick={() => window.location.reload()} className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white">
-              Check again
-            </button>
-          )}
-          {status === 'failed' && (
+          {status !== 'verified' && (
             <Link to="/print" className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white">
-              Retry payment
+              Return to print workspace
             </Link>
           )}
           <Link to="/" className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-700">

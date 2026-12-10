@@ -1,6 +1,7 @@
 const express = require('express')
 const PrintJob = require('../models/PrintJob')
 const Agent = require('../models/Agent')
+const PrinterLease = require('../models/PrinterLease')
 const Settings = require('../models/Settings')
 const { requireAdmin } = require('../middleware/auth')
 const AppError = require('../utils/AppError')
@@ -52,6 +53,8 @@ router.get('/printer', async (req, res, next) => {
           name: agent.name,
           status: agent.lastHeartbeatAt && now - agent.lastHeartbeatAt < freshMs ? 'online' : 'offline',
           printerName: agent.printerName,
+          requestedPrinterName: agent.requestedPrinterName || null,
+          availablePrinters: Array.isArray(agent.availablePrinters) ? agent.availablePrinters : [],
           printerStatus: agent.lastHeartbeatAt && now - agent.lastHeartbeatAt < freshMs ? agent.printerStatus : 'unknown',
           lastHeartbeatAt: agent.lastHeartbeatAt,
           currentJobId: agent.currentJobId,
@@ -100,7 +103,7 @@ router.post('/jobs/:jobId/cancel', async (req, res, next) => {
     if (!currentJob) throw new AppError('Job not found', 404, 'JOB_NOT_FOUND')
     const job = await PrintJob.findOneAndUpdate({
       jobId: req.params.jobId,
-      paymentStatus: { $in: ['unpaid', 'failed', 'cancelled', 'expired'] },
+      paymentStatus: { $in: ['unpaid', 'PENDING', 'FAILED', 'failed', 'cancelled', 'expired'] },
       claimedBy: null,
       printStatus: {
         $eq: currentJob.printStatus,
@@ -131,7 +134,7 @@ router.post('/jobs/:jobId/retry', async (req, res, next) => {
     const job = await PrintJob.findOneAndUpdate({
       jobId: req.params.jobId,
       printStatus: 'FAILED',
-      paymentStatus: 'verified',
+      paymentStatus: { $in: ['PAID', 'verified'] },
       $nor: [{ 'statusAudit.to': { $in: ['SUBMITTING_TO_PRINTER', 'SUBMITTED_TO_PRINTER', 'PRINTING', 'NEEDS_ADMIN_REVIEW'] } }],
     }, {
       $set: { printStatus: 'QUEUED', claimedBy: null, claimedAt: null, leaseExpiresAt: null },
@@ -163,7 +166,7 @@ router.post('/jobs/:jobId/complete-review', async (req, res, next) => {
     const job = await PrintJob.findOneAndUpdate({
       jobId: req.params.jobId,
       printStatus: 'NEEDS_ADMIN_REVIEW',
-      paymentStatus: 'verified',
+      paymentStatus: { $in: ['PAID', 'verified'] },
     }, {
       $set: decision === 'completed'
         ? { printStatus: nextStatus, completedAt: new Date() }
@@ -185,6 +188,57 @@ router.post('/jobs/:jobId/complete-review', async (req, res, next) => {
       targetType: 'PrintJob',
       targetId: job.jobId,
       details: { reason },
+    })
+    res.json({ success: true, data: { jobId: job.jobId, printStatus: job.printStatus } })
+  } catch (error) {
+    next(error)
+  }
+})
+
+router.post('/jobs/:jobId/complete', async (req, res, next) => {
+  try {
+    const note = typeof req.body?.reason === 'string' && req.body.reason.trim()
+      ? req.body.reason.trim().slice(0, 1000)
+      : 'Marked completed by administrator'
+    const currentJob = await PrintJob.findOne({ jobId: req.params.jobId }).select('printStatus paymentStatus')
+    if (!currentJob) throw new AppError('Job not found', 404, 'JOB_NOT_FOUND')
+    if (!['PAID', 'verified'].includes(currentJob.paymentStatus)) {
+      throw new AppError('Only paid jobs can be marked completed', 409, 'JOB_NOT_PAID')
+    }
+    const completable = ['QUEUED', 'CLAIMED', 'DOWNLOADING', 'PROCESSING', 'SUBMITTING_TO_PRINTER', 'SUBMITTED_TO_PRINTER', 'PRINTING', 'NEEDS_ADMIN_REVIEW']
+    if (!completable.includes(currentJob.printStatus)) {
+      throw new AppError(`Cannot mark job completed from status ${currentJob.printStatus}`, 409, 'JOB_NOT_COMPLETABLE')
+    }
+    const job = await PrintJob.findOneAndUpdate(
+      { _id: currentJob._id, printStatus: currentJob.printStatus },
+      {
+        $set: {
+          printStatus: 'COMPLETED',
+          completedAt: new Date(),
+          claimedBy: null,
+          claimedAt: null,
+          leaseExpiresAt: null,
+        },
+        $push: {
+          statusAudit: {
+            from: currentJob.printStatus,
+            to: 'COMPLETED',
+            actor: 'admin',
+            reason: note,
+          },
+        },
+      },
+      { returnDocument: 'after' },
+    )
+    if (!job) throw new AppError('Job state changed concurrently; refresh and retry', 409, 'JOB_STATE_CONFLICT')
+    await PrinterLease.deleteMany({ jobId: job.jobId })
+    await AuditLog.create({
+      actorId: req.admin.id,
+      actorRole: req.admin.role,
+      action: 'job.completed',
+      targetType: 'PrintJob',
+      targetId: job.jobId,
+      details: { reason: note },
     })
     res.json({ success: true, data: { jobId: job.jobId, printStatus: job.printStatus } })
   } catch (error) {

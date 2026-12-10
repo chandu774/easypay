@@ -33,8 +33,15 @@ export async function updateJobSettings(jobId, accessToken, settings) {
   return response.data.data
 }
 
-export async function createPayment(jobId, accessToken) {
-  const response = await api.post('/payments/create', { jobId }, {
+export async function createRazorpayOrder(bookingId, accessToken) {
+  const response = await api.post('/payments/create-order', { bookingId }, {
+    headers: { 'X-Job-Token': accessToken },
+  })
+  return response.data.data
+}
+
+export async function verifyRazorpayPayment(payload, accessToken) {
+  const response = await api.post('/payments/verify', payload, {
     headers: { 'X-Job-Token': accessToken },
   })
   return response.data.data

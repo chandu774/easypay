@@ -9,4 +9,5 @@ backend/uploads/*
 *.py[cod]
 **/.venv/
 print-agent/temp/
+print-agent/output/
 print-agent/ewp-*/

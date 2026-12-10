@@ -33,8 +33,8 @@ test('invalid page ranges are rejected', () => {
   assert.throws(() => parsePageSelection('12-15', 10), /Invalid page range/)
 })
 
-test('payment create endpoint requires a job ID', async () => {
-  const response = await request(app).post('/api/payments/create').send({})
+test('payment create-order endpoint requires a booking ID', async () => {
+  const response = await request(app).post('/api/payments/create-order').send({})
   assert.equal(response.status, 400)
   assert.equal(response.body.error.code, 'INVALID_REQUEST')
 })

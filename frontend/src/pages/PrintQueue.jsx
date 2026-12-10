@@ -55,7 +55,7 @@ export default function PrintQueue() {
       }
     }
     load()
-    const timer = window.setInterval(load, 5000)
+    const timer = window.setInterval(load, 2500)
     return () => {
       active = false
       window.clearInterval(timer)
@@ -76,7 +76,7 @@ export default function PrintQueue() {
       <div className="mx-auto max-w-3xl">
         <header className="flex items-center gap-3">
           <span className="grid h-11 w-11 place-items-center rounded-xl bg-blue-600 text-white"><Printer size={21} /></span>
-          <div><p className="text-sm font-bold text-slate-500">E-Way to Print</p><h1 className="text-2xl font-bold">Your print queue</h1></div>
+          <div><p className="text-sm font-bold text-slate-500">PrintEase</p><h1 className="text-2xl font-bold">Your print queue</h1></div>
         </header>
 
         <section className="mt-7 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
